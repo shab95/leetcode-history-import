@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "DSA Tracker LeetCode Import",
+  "version": "0.4.1",
+  "description": "Bring your LeetCode practice history into DSA Tracker.",
+  "permissions": ["storage", "activeTab", "scripting"],
+  "host_permissions": [
+    "https://leetcode-tracker-production-4cb5.up.railway.app/*",
+    "http://127.0.0.1:5174/*",
+    "http://localhost:5174/*"
+  ],
+  "action": {
+    "default_title": "Bring your LeetCode history",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "capture-worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://leetcode-tracker-production-4cb5.up.railway.app/*",
+        "http://127.0.0.1:5174/*",
+        "http://localhost:5174/*"
+      ],
+      "js": ["capture-storage.js", "tracker-bridge.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
