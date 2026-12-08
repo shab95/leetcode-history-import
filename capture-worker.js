@@ -2,6 +2,7 @@ importScripts("capture-storage.js", "progress-page.js", "session-history.js");
 
 const MAX_PAGES = 100;
 const PAGE_WAIT_MS = 8_000;
+const PAGE_POLL_MS = 250;
 const REVIEW_URLS = {
   qa: "http://localhost:5174/settings",
   hosted: "https://leetcode-tracker-production-4cb5.up.railway.app/settings?from=leetcode-import",
@@ -43,7 +44,7 @@ async function captureProgress(tabId) {
     rememberProblems(page);
 
     const backward = new Set([page.fingerprint]);
-    while (page.canGoBack && visited.size < MAX_PAGES) {
+    while (page.canGoBack && backward.size < MAX_PAGES) {
       const action = page.canGoFirst && page.pageNumber !== 1 ? "first" : "prev";
       page = await move(tabId, page, action, view);
       if (backward.has(page.fingerprint)) throw new Error("Progress repeated a page while returning to the start.");
@@ -59,7 +60,7 @@ async function captureProgress(tabId) {
       forward.add(page.fingerprint);
       await collect(page);
     }
-    if (page.canGoNext || (page.canGoBack && forward.size === 1 && visited.size === MAX_PAGES)) {
+    if (page.canGoNext || (page.canGoBack && backward.size === MAX_PAGES)) {
       stoppedBecause = `Stopped at the ${MAX_PAGES}-page limit.`;
     } else if (!page.hasPager) {
       stoppedBecause = "No Progress page controls were recognized.";
@@ -132,10 +133,24 @@ async function openReview(url) {
 }
 
 async function move(tabId, from, action, view) {
-  const moved = await inspect(tabId, action, {
+  const expectedPage = {
     fingerprint: from.fingerprint, pageNumber: from.pageNumber, view,
-  });
-  if (!moved?.moved) throw new Error("The Progress page changed before capture could continue.");
+  };
+  const deadline = Date.now() + PAGE_WAIT_MS;
+  while (Date.now() < deadline) {
+    const result = await inspect(tabId, action, expectedPage).catch(() => null);
+    if (result?.moved) return waitForMovedPage(tabId, from, action, view);
+    if (result?.available && result.view !== view) {
+      throw new Error("The Progress filters changed. Capture stopped.");
+    }
+    // Closing submission details can briefly leave the pager unavailable.
+    // The page script checks the original rows before every click.
+    await new Promise((resolve) => setTimeout(resolve, PAGE_POLL_MS));
+  }
+  throw new Error("Couldn’t move to another Progress page. The pages already read are available.");
+}
+
+async function waitForMovedPage(tabId, from, action, view) {
   const next = await waitForPage(tabId, from.fingerprint, view);
   if (from.pageNumber && next.pageNumber) {
     const expected = action === "first" ? 1 : from.pageNumber + (action === "next" ? 1 : -1);
@@ -163,7 +178,7 @@ async function waitForPage(tabId, previous = "", view) {
     } else {
       candidate = null;
     }
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await new Promise((resolve) => setTimeout(resolve, PAGE_POLL_MS));
   }
   throw new Error(previous
     ? "The next Progress page did not load. The pages already read are available."

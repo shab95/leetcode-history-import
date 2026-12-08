@@ -40,16 +40,16 @@ async function readLeetcodeProgressPage(action = "", expectedPage = null) {
     canGoFirst: Boolean(pager && enabled(pager.first)),
   };
   if (action) {
+    // LeetCode uses both /progress/ and /progress/?page=1 for the first page.
+    const samePage = expectedPage?.fingerprint === fingerprint && expectedPage?.view === view &&
+      (expectedPage.pageNumber ?? 1) === (pageNumber ?? 1);
     if (action === "submission-history") {
-      const samePage = expectedPage?.fingerprint === fingerprint && expectedPage?.view === view && expectedPage?.pageNumber === pageNumber;
       if (!samePage) return { interrupted: true };
       const index = links.findIndex((link) => link?.pathname.replace(/\/$/, "") === `/problems/${expectedPage.slug}`);
       if (index < 0) return { interrupted: true };
       return readSubmissionHistory(problemRows[index], expectedPage.submissions);
     }
     const button = pager?.[action];
-    const samePage = expectedPage?.fingerprint === fingerprint &&
-      expectedPage?.pageNumber === pageNumber && expectedPage?.view === view;
     if (!samePage || !enabled(button)) return { ...page, moved: false };
     button.click();
     return { ...page, moved: true };
