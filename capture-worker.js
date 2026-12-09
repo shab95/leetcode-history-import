@@ -3,16 +3,20 @@ importScripts("capture-storage.js", "progress-page.js", "session-history.js");
 const MAX_PAGES = 100;
 const PAGE_WAIT_MS = 8_000;
 const PAGE_POLL_MS = 250;
-const REVIEW_URLS = {
-  qa: "http://localhost:5174/settings",
-  hosted: "https://leetcode-tracker-production-4cb5.up.railway.app/settings?from=leetcode-import",
-};
+const REVIEW_URL = "https://leetcode-tracker-production-4cb5.up.railway.app/settings?from=leetcode-import";
 let captureRunning = false;
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.url !== chrome.runtime.getURL("popup.html")) return;
-  if (message?.type === "OPEN_REVIEW" && Object.hasOwn(REVIEW_URLS, message.destination)) {
-    void openReview(REVIEW_URLS[message.destination]).then(sendResponse, () => sendResponse({ ok: false, reason: "Could not open tracker Settings." }));
+  if (message?.type === "OPEN_REVIEW") {
+    void openReview().catch(() => ({ ok: false, reason: "Could not open tracker Settings." })).then(async (result) => {
+      // The action popup closes when the tracker tab takes focus.
+      try {
+        await chrome.storage.session.set({ leetcodeReviewFailure: result.ok ? "" : result.reason });
+      } finally {
+        sendResponse(result);
+      }
+    }).catch(() => {});
     return true;
   }
   if (message?.type !== "CAPTURE_PROGRESS") return;
@@ -37,6 +41,7 @@ async function captureProgress(tabId) {
   let partialProblems = 0;
   let stoppedBecause = "";
   const capturedAt = new Date().toISOString();
+  await chrome.storage.session.remove("leetcodeReviewFailure");
   await saveStatus({ running: true, message: "Looking through your LeetCode history…" });
   try {
     let page = await waitForPage(tabId);
@@ -115,9 +120,9 @@ async function captureProgress(tabId) {
   }
 }
 
-async function openReview(url) {
+async function openReview() {
   const tab = await chrome.tabs.create({ active: false, url: "about:blank" });
-  await chrome.tabs.update(tab.id, { active: true, url });
+  await chrome.tabs.update(tab.id, { active: true, url: REVIEW_URL });
   const deadline = Date.now() + PAGE_WAIT_MS;
   let result;
   while (Date.now() < deadline) {
@@ -152,7 +157,7 @@ async function move(tabId, from, action, view) {
 
 async function waitForMovedPage(tabId, from, action, view) {
   const next = await waitForPage(tabId, from.fingerprint, view);
-  if (from.pageNumber && next.pageNumber) {
+  if (from.pageNumber && next.pageNumber && next.pageNumber !== from.pageNumber) {
     const expected = action === "first" ? 1 : from.pageNumber + (action === "next" ? 1 : -1);
     if (next.pageNumber !== expected) throw new Error("Progress moved to an unexpected page. Capture stopped.");
   }

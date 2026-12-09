@@ -67,10 +67,9 @@
     const slug = text(value?.slug, 160).toLowerCase();
     const title = text(value?.title, 200);
     if (!slugPattern.test(slug) || !title || /[\u0000-\u001f\u007f]/.test(title)) return null;
-    const coverage = ["complete", "partial", "summary"].includes(value.coverage) ? value.coverage : "summary";
     const activity = mergeDays([], value.activity);
     const sessions = [];
-    if (coverage === "complete" && Array.isArray(value.sessions)) {
+    if (Array.isArray(value.sessions)) {
       for (const session of value.sessions.slice(0, maxActivity)) {
         const startedAt = timestamp(session?.startedAt);
         const endedAt = timestamp(session?.endedAt);
@@ -82,12 +81,18 @@
       }
       sessions.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
     }
+    const lastAccepted = typeof value.lastAccepted === "boolean" ? value.lastAccepted : null;
+    const reportedSubmissions = count(value.reportedSubmissions);
+    const accepted = value.everAccepted === true || lastAccepted === true ||
+      activity.some((day) => day.accepted) || sessions.some((session) => session.outcome === "accepted");
+    const verifiedOutcomes = value.coverage === "complete" && reportedSubmissions > 0 &&
+      activity.reduce((total, day) => total + day.submissions, 0) === reportedSubmissions;
+    const coverage = verifiedOutcomes ? "complete" : activity.length || sessions.length ? "partial" : "summary";
+    const everAccepted = accepted ? true : value.everAccepted === false || verifiedOutcomes ? false : null;
     return {
       slug, title, url: `https://leetcode.com/problems/${slug}/`,
       difficulty: ["Easy", "Medium", "Hard"].includes(value.difficulty) ? value.difficulty : "",
-      lastSubmitted: calendarDay(value.lastSubmitted),
-      lastAccepted: typeof value.lastAccepted === "boolean" ? value.lastAccepted : null,
-      reportedSubmissions: count(value.reportedSubmissions),
+      lastSubmitted: calendarDay(value.lastSubmitted), lastAccepted, everAccepted, reportedSubmissions,
       capturedAt: timestamp(value.capturedAt), coverage, activity, sessions,
     };
   }
@@ -122,12 +127,17 @@
         }
         const newer = entry.capturedAt >= old.capturedAt ? entry : old;
         const older = newer === entry ? old : entry;
-        const dated = newer.coverage === "complete" ? newer : older;
+        const activity = newer.coverage === "complete" ? newer.activity : mergeDays(older.activity, newer.activity);
+        const olderDetailsStillComplete = older.coverage === "complete" &&
+          newer.reportedSubmissions === older.reportedSubmissions &&
+          newer.lastSubmitted === older.lastSubmitted && newer.lastAccepted === older.lastAccepted &&
+          activity.reduce((total, day) => total + day.submissions, 0) === newer.reportedSubmissions;
         const timed = newer.sessions.length ? newer.sessions : older.sessions;
         bySlug.set(entry.slug, {
-          ...newer, coverage: dated.coverage === "complete" ? "complete" :
-            old.activity.length || entry.activity.length ? "partial" : "summary",
-          activity: mergeDays(older.activity, newer.activity), sessions: timed,
+          ...newer, coverage: newer.coverage === "complete" || olderDetailsStillComplete ? "complete" :
+            activity.length || timed.length ? "partial" : "summary",
+          everAccepted: old.everAccepted === true || entry.everAccepted === true ? true : newer.everAccepted,
+          activity, sessions: timed,
         });
       }
     }
@@ -139,18 +149,38 @@
     for (const row of (Array.isArray(rows) ? rows.slice(0, 50_000) : [])) {
       const entry = normalizeEntry({ ...row, capturedAt });
       if (!entry) continue;
-      const group = grouped.get(entry.slug) || { entry, events: [] };
-      if (row.observation === "submission-day") {
-        group.events.push({ date: row.date, accepted: /^accepted$/i.test(row.result), count: row.submissions });
-      } else if (!group.entry.lastSubmitted || row.date >= group.entry.lastSubmitted) {
-        group.entry.lastSubmitted = calendarDay(row.date);
-        group.entry.lastAccepted = /^accepted$/i.test(row.result);
-        group.entry.reportedSubmissions = count(row.submissions);
-      }
+      const group = grouped.get(entry.slug) || { entry, rows: [] };
+      group.rows.push({ ...row, date: calendarDay(row.date) });
       grouped.set(entry.slug, group);
     }
-    return [...grouped.values()].slice(0, maxProblems)
-      .map(({ entry, events }) => fromDetails(entry, events, { capturedAt }));
+    return [...grouped.values()].slice(0, maxProblems).map(({ entry, rows: problemRows }) => {
+      // The old Progress fallback emitted one untagged row per title, with a lifetime count.
+      // Only multiple distinct date/verdict pairs identify the old submission aggregates.
+      const untaggedDays = new Set(problemRows.filter((row) => !row.observation && row.date)
+        .map((row) => JSON.stringify([row.date, text(row.result, 80).toLowerCase()])));
+      const events = [];
+      let hasSummary = false;
+      for (const row of problemRows) {
+        const result = text(row.result, 80);
+        const accepted = /^accepted$/i.test(result);
+        if (row.observation === "submission-day" || (!row.observation && row.date && untaggedDays.size > 1)) {
+          if (row.date) events.push({ date: row.date, accepted, count: row.submissions });
+        } else if (!hasSummary || (row.date && row.date >= entry.lastSubmitted)) {
+          hasSummary = true;
+          entry.lastSubmitted = row.date;
+          entry.lastAccepted = result ? accepted : null;
+          entry.reportedSubmissions = count(row.submissions);
+        }
+      }
+      if (!hasSummary && events.length) {
+        const newest = events.reduce((day, event) => event.date > day ? event.date : day, "");
+        const outcomes = new Set(events.filter((event) => event.date === newest).map((event) => event.accepted));
+        entry.lastSubmitted = newest;
+        entry.lastAccepted = outcomes.size === 1 ? outcomes.values().next().value : null;
+        entry.reportedSubmissions = events.reduce((total, event) => total + (count(event.count) || 1), 0);
+      }
+      return fromDetails(entry, events, { capturedAt });
+    });
   }
 
   return { fromDetails, fromLegacyRows, mergeEntries, normalizeEntry, timestamp, maxProblems };

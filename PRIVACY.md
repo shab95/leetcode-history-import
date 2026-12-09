@@ -1,6 +1,6 @@
 # Privacy policy for DSA Tracker LeetCode Import
 
-Updated December 7, 2026
+Updated December 8, 2026
 
 ## What the extension reads
 
@@ -10,7 +10,7 @@ The practice summary stays in Chrome's local extension storage while you review 
 
 ## Review, save, and sign-in
 
-When you choose to review an import, the extension hands the summary to the DSA Tracker tab you choose. A local save stays in your local tracker. When hosted importing is available, choosing Save import sends the summary to your private tracker account. The tracker runs on Railway. Google sign-in identifies your hosted account. The extension checks the tracker account email and session through the tracker itself to avoid opening the preview for the wrong account. It does not keep the account email or session binding in the scan.
+From version 0.4.4, choosing Review in DSA Tracker opens a preview on the hosted tracker. Choosing Save import sends the summary to your private tracker account when imports are enabled. Version 0.4.3 and earlier also offered saving to a tracker running on your device. The tracker runs on Railway. Google sign-in identifies your hosted account. The extension checks the tracker account email and session through the tracker itself to avoid opening the preview for the wrong account. It does not keep the account email or session binding in the scan.
 
 Your account's practice history is shown in your Library. The hosted tracker may use public problem titles and links to identify shared catalog entries. Those entries do not include your private submission history. The extension has no advertising, analytics, or AI integrations. Extension data is used to capture, review, save, and display the history you choose to import.
 

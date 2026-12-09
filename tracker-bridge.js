@@ -3,6 +3,7 @@ const sentCaptureKeys = new Map();
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || message?.type !== "SEND_CAPTURE") return;
   (async () => {
+    if (window.location.protocol !== "https:") return { ok: false, reason: "Open your hosted DSA Tracker account to review the scan." };
     const { capture, key } = await LeetcodeCaptureStorage.read();
     const modern = Array.isArray(capture?.history);
     if (!modern && !Array.isArray(capture?.rows)) return { ok: false, reason: "No capture is available. Scan history first." };
@@ -20,13 +21,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return { ok: false, reason: "LeetCode history import is unavailable in this tracker." };
     }
     const account = document.querySelector("#accountLabel")?.textContent?.trim();
-    const hosted = window.location.protocol === "https:";
     async function verifiedSession() {
       if (window.location.origin !== initialOrigin || window.location.pathname !== initialPath ||
           document.querySelector("#appTopbar")?.hidden !== false ||
           document.querySelector("#accountLabel")?.textContent?.trim() !== account ||
           document.documentElement.classList.contains("session-changed")) return null;
-      if (!hosted) return { sessionBinding: "local" };
       const response = await fetch("/api/me", { cache: "no-store", credentials: "same-origin" });
       if (!response.ok) return null;
       const session = await response.json();
@@ -36,8 +35,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     const before = await verifiedSession();
     if (!before) return { ok: false, reason: "The signed-in account could not be verified. Reload the tracker and try again." };
-    const destination = account ? `account ${account}` : "this local tracker";
-    if (!modern && !window.confirm(`Send ${capture.rows.length} captured LeetCode history rows to ${destination} at ${initialOrigin} for review?`)) {
+    if (!modern && !window.confirm(`Open a preview of ${capture.rows.length} captured LeetCode history rows for ${account}?`)) {
       return { ok: false, reason: "Transfer cancelled." };
     }
     const after = await verifiedSession();

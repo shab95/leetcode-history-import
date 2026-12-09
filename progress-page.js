@@ -40,9 +40,8 @@ async function readLeetcodeProgressPage(action = "", expectedPage = null) {
     canGoFirst: Boolean(pager && enabled(pager.first)),
   };
   if (action) {
-    // LeetCode uses both /progress/ and /progress/?page=1 for the first page.
-    const samePage = expectedPage?.fingerprint === fingerprint && expectedPage?.view === view &&
-      (expectedPage.pageNumber ?? 1) === (pageNumber ?? 1);
+    // Expanding submission details can change the URL without changing the rows.
+    const samePage = expectedPage?.fingerprint === fingerprint && expectedPage?.view === view;
     if (action === "submission-history") {
       if (!samePage) return { interrupted: true };
       const index = links.findIndex((link) => link?.pathname.replace(/\/$/, "") === `/problems/${expectedPage.slug}`);
@@ -74,8 +73,9 @@ async function readLeetcodeProgressPage(action = "", expectedPage = null) {
     const result = readVerdict(cells[headers.indexOf("Last Result")]);
     const countText = text(cells[headers.indexOf("Submissions")]);
     const submissions = /^\d+(?:,\d{3})*$/.test(countText) ? Number(countText.replaceAll(",", "")) : 0;
+    const everAccepted = problemCell.querySelector("svg.fa-check, svg[data-icon='check']") ? true : null;
     problems.push({ ...problem, lastSubmitted: date, lastAccepted: result ? /^accepted$/i.test(result) : null,
-      reportedSubmissions: submissions });
+      everAccepted, reportedSubmissions: submissions });
   }
   return { ...page, problems };
 
@@ -94,7 +94,7 @@ async function readLeetcodeProgressPage(action = "", expectedPage = null) {
       if (!detail) return { events, complete: false };
       for (let steps = 0; enabled(detail.prev) && steps < 100; steps += 1) {
         detail.prev.click();
-        detail = await waitForDetails(row, detail);
+        detail = await waitForDetails(row, detail, -1);
         if (!detail) return { events, complete: false };
       }
       const readFromStart = !enabled(detail.prev);
@@ -106,7 +106,7 @@ async function readLeetcodeProgressPage(action = "", expectedPage = null) {
             events.every(Boolean) && new Set(ids).size === ids.length };
         }
         detail.next.click();
-        detail = await waitForDetails(row, detail);
+        detail = await waitForDetails(row, detail, 1);
         if (!detail) break;
       }
       return { events, complete: false };
@@ -122,10 +122,13 @@ async function readLeetcodeProgressPage(action = "", expectedPage = null) {
       const dateColumn = cols.indexOf("Date");
       const resultColumn = cols.indexOf("Result");
       if (dateColumn < 0 || resultColumn < 0 || !detailRows.length) continue;
-      const nav = [...row.querySelectorAll("nav")].find((node) => node.querySelector('button[aria-label="next"]'));
-      const prev = nav?.querySelector('button[aria-label="prev"]');
-      const next = nav?.querySelector('button[aria-label="next"]');
-      const marker = text(nav?.parentElement).match(/\d+\s*\/\s*\d+/)?.[0] || "";
+      const nav = [...row.querySelectorAll("nav")].find((node) => node.querySelector(':is(button, a)[aria-label="next"]'));
+      const prev = nav?.querySelector(':is(button, a)[aria-label="prev"]');
+      const next = nav?.querySelector(':is(button, a)[aria-label="next"]');
+      const marker = text(nav?.parentElement).match(/(?<![\d/])(\d+)\s*\/\s*(\d+)(?![\d/])/);
+      const pageIndex = Number(marker?.[1]) || null;
+      const pageCount = Number(marker?.[2]) || null;
+      const renderedCells = detailRows.map((detailRow) => cellsOf(detailRow, detail).map(text));
       const events = detailRows.map((detailRow) => {
         const cells = cellsOf(detailRow, detail);
         const dateCell = cells[dateColumn];
@@ -140,26 +143,40 @@ async function readLeetcodeProgressPage(action = "", expectedPage = null) {
         const id = /\/submissions\/(\d+)\/?$/.exec(link?.pathname || "")?.[1] || "";
         return { date, at, id, accepted: /^accepted$/i.test(verdict) };
       });
-      return { prev, next, marker, events, fingerprint: JSON.stringify(events) };
+      return { prev, next, pageIndex, pageCount, events, rows: detailRows,
+        fingerprint: JSON.stringify([renderedCells, events]) };
     }
     return null;
   }
 
-  async function waitForDetails(row, before = null) {
+  async function waitForDetails(row, before = null, direction = 0) {
     const deadline = Date.now() + 4_000;
-    let lastKey = "";
+    let last = null;
     while (row.isConnected && Date.now() < deadline) {
       const detail = detailState(row);
-      if (detail && (!before || detail.marker !== before.marker || detail.fingerprint !== before.fingerprint)) {
-        const key = `${detail.marker}|${detail.fingerprint}`;
-        if (key === lastKey) return detail;
-        lastKey = key;
+      if (detail && (!before || pageTurnConfirmed(before, detail, direction))) {
+        if (last && last.pageIndex === detail.pageIndex && last.fingerprint === detail.fingerprint &&
+            !rowsChanged(last, detail)) return detail;
+        last = detail;
       } else {
-        lastKey = "";
+        last = null;
       }
       await new Promise((resolve) => setTimeout(resolve, 125));
     }
     return null;
+  }
+
+  function pageTurnConfirmed(before, after, direction) {
+    const rowsDiffer = before.fingerprint !== after.fingerprint;
+    if (!before.pageIndex || !after.pageIndex) return rowsDiffer;
+    if (before.pageCount !== after.pageCount || after.pageIndex !== before.pageIndex + direction) return false;
+    // LeetCode can update the indicator before replacing the previous page's rows.
+    // Identical date-only pages are valid once the new page's rows are rendered.
+    return rowsDiffer || rowsChanged(before, after);
+  }
+
+  function rowsChanged(before, after) {
+    return before.rows.length !== after.rows.length || after.rows.some((row, index) => row !== before.rows[index]);
   }
 
   function findProgressPager(table) {

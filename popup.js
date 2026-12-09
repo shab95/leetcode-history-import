@@ -1,19 +1,13 @@
 const PROGRESS_URL = "https://leetcode.com/progress/";
-const TRACKER_URLS = {
-  qa: "http://localhost:5174/settings",
-  hosted: "https://leetcode-tracker-production-4cb5.up.railway.app/settings",
-};
-const trackerOrigins = new Set([...Object.values(TRACKER_URLS).map((url) => new URL(url).origin), "http://127.0.0.1:5174"]);
+const TRACKER_ORIGIN = "https://leetcode-tracker-production-4cb5.up.railway.app";
 const captureBtn = document.querySelector("#captureBtn");
-const sendBtn = document.querySelector("#sendCaptureBtn");
 const statusText = document.querySelector("#statusText");
 const openProgressLink = document.querySelector("#openProgressLink");
 const openTrackerLink = document.querySelector("#openTrackerLink");
 const reviewActions = document.querySelector("#reviewActions");
 
 captureBtn.addEventListener("click", capturePracticeHistory);
-sendBtn.addEventListener("click", () => reviewCapture("qa"));
-openTrackerLink.addEventListener("click", () => reviewCapture("hosted"));
+openTrackerLink.addEventListener("click", reviewCapture);
 openProgressLink.href = PROGRESS_URL;
 
 async function activeTab() {
@@ -50,17 +44,17 @@ async function capturePracticeHistory() {
   }
 }
 
-async function reviewCapture(destination) {
+async function reviewCapture() {
   try {
     const { id, url } = await activeTab();
-    const alreadyOpen = id && trackerOrigins.has(url?.origin) && /^\/(settings|data-management)\/?$/.test(url.pathname) &&
-      (destination === "hosted") === (url.protocol === "https:");
+    const alreadyOpen = id && url?.origin === TRACKER_ORIGIN && /^\/(settings|data-management)\/?$/.test(url.pathname);
     if (!alreadyOpen) {
-      const result = await chrome.runtime.sendMessage({ type: "OPEN_REVIEW", destination });
+      const result = await chrome.runtime.sendMessage({ type: "OPEN_REVIEW" });
       if (!result?.ok) setStatus(result?.reason || "We couldn’t open the review. Open tracker Settings and try again.");
       return;
     }
     const result = await chrome.tabs.sendMessage(id, { type: "SEND_CAPTURE" });
+    await chrome.storage.session.set({ leetcodeReviewFailure: result?.ok ? "" : result?.reason || "" });
     setStatus(result?.ok ? "Your preview is open in DSA Tracker. Choose Save import there when you’re ready." : (result?.reason || "We couldn’t open the preview. Try again from tracker Settings."));
   } catch {
     setStatus("We couldn’t reach the tracker. Reload Settings and try again.");
@@ -99,8 +93,7 @@ async function renderCaptureStatus(status) {
   captureBtn.disabled = Boolean(status?.running);
   const { capture } = await LeetcodeCaptureStorage.read();
   const hasCapture = Boolean(capture?.history?.length || capture?.rows?.length);
-  sendBtn.disabled = Boolean(status?.running) || !hasCapture;
-  openTrackerLink.disabled = sendBtn.disabled;
+  openTrackerLink.disabled = Boolean(status?.running) || !hasCapture;
   reviewActions.hidden = !hasCapture || Boolean(status?.running);
   captureBtn.textContent = status?.running ? "Scanning…" : hasCapture ? "Scan again" : "Scan my history";
   captureBtn.classList.toggle("primary", !hasCapture);
@@ -109,7 +102,8 @@ async function renderCaptureStatus(status) {
     setStatus(!status.running && hasCapture ? `${status.message} Your previous scan is still here.` : status.message);
     return;
   }
-  setStatus(hasCapture ? captureSummary(capture) : "");
+  const { leetcodeReviewFailure } = await chrome.storage.session.get("leetcodeReviewFailure");
+  setStatus(hasCapture ? leetcodeReviewFailure || captureSummary(capture) : "");
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {
